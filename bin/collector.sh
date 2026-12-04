@@ -14,7 +14,7 @@ source "$PROJECT_DIR/lib/checks_sql.sh"
 # Run a check, display its result and store it
 run_check() {
 
-    local result check_name status value message
+    local result check_name status value message incident_action
 
     result=$("$@")
 
@@ -27,14 +27,30 @@ run_check() {
         return 1
     fi
 
+    # Store monitoring result
     if ! store_result "$check_name" "$status" "$value" "$message"; then
         echo "ERROR: Could not store result for $check_name" >&2
     fi
-	if ! update_incident "$check_name" "$status" "$message"; then
-    echo "ERROR: Could not update incident for $check_name" >&2
-fi
-}
 
+    # Update incident and capture the action
+    if incident_action=$(update_incident "$check_name" "$status" "$message"); then
+
+        # Alert only when an incident opens or closes
+        case "$incident_action" in
+            OPENED|CLOSED)
+                printf '%s | %s | %s | %s | %s\n' \
+                    "$(date '+%Y-%m-%d %H:%M:%S')" \
+                    "$incident_action" \
+                    "$check_name" \
+                    "$status" \
+                    "$message" >> "$PROJECT_DIR/logs/alerts.log"
+                ;;
+        esac
+
+    else
+        echo "ERROR: Could not update incident for $check_name" >&2
+    fi
+}
 
 # Linux health checks
 run_check check_disk_usage "disk_root" "/"

@@ -403,18 +403,17 @@ store_result() {
         return 1
     fi
 }
-
 update_incident() {
 
     local check_name="$1"
     local status="$2"
     local message="$3"
+    local query action
 
-    # Validate status
     case "$status" in
         OK|WARN|CRIT) ;;
         *)
-            echo "ERROR: Invalid incident status: $status" >&2
+            echo "ERROR: Invalid incident status" >&2
             return 1
             ;;
     esac
@@ -423,26 +422,32 @@ update_incident() {
     check_name=${check_name//\'/\'\'}
     message=${message//\'/\'\'}
 
-    # Load SQL credentials
     if ! load_sql_credentials; then
         echo "ERROR: SQL credentials unavailable" >&2
         return 1
     fi
 
-    # Handle recovery
     if [[ "$status" == "OK" ]]; then
 
         query="
+        DECLARE @action VARCHAR(10) = 'NONE';
+
         UPDATE dbo.incidents
         SET closed_at = SYSDATETIME(),
             notes = CONCAT(notes, N' | Recovery: ', N'$message')
         WHERE check_name = N'$check_name'
-          AND closed_at IS NULL;"
+          AND closed_at IS NULL;
+
+        IF @@ROWCOUNT > 0
+            SET @action = 'CLOSED';
+
+        SELECT @action;"
 
     else
 
-        # Open a new incident or update an existing one
         query="
+        DECLARE @action VARCHAR(10);
+
         IF EXISTS (
             SELECT 1
             FROM dbo.incidents
@@ -455,6 +460,8 @@ update_incident() {
                 notes = N'$message'
             WHERE check_name = N'$check_name'
               AND closed_at IS NULL;
+
+            SET @action = 'UPDATED';
         END
         ELSE
         BEGIN
@@ -462,26 +469,42 @@ update_incident() {
                 (check_name, severity, notes)
             VALUES
                 (N'$check_name', '$status', N'$message');
-        END"
+
+            SET @action = 'OPENED';
+        END
+
+        SELECT @action;"
     fi
 
-    # Execute incident operation
-if ! "$SQLCMD_PATH" \
-    -S "$SQL_SERVER" \
-    -U "$SQL_USER" \
-    -d OpsMonitor \
-    -C -b \
-    -Q "SET ANSI_NULLS ON;
-        SET ANSI_PADDING ON;
-        SET ANSI_WARNINGS ON;
-        SET ARITHABORT ON;
-        SET CONCAT_NULL_YIELDS_NULL ON;
-        SET QUOTED_IDENTIFIER ON;
-        SET NUMERIC_ROUNDABORT OFF;
-        $query" >/dev/null 2>&1; then
+    # Execute incident operation and capture its action
+    if ! action=$("$SQLCMD_PATH" \
+        -S "$SQL_SERVER" \
+        -U "$SQL_USER" \
+        -d OpsMonitor \
+        -C -b -h -1 -W \
+        -Q "SET NOCOUNT ON;
+            SET ANSI_NULLS ON;
+            SET ANSI_PADDING ON;
+            SET ANSI_WARNINGS ON;
+            SET ARITHABORT ON;
+            SET CONCAT_NULL_YIELDS_NULL ON;
+            SET QUOTED_IDENTIFIER ON;
+            SET NUMERIC_ROUNDABORT OFF;
+            $query" 2>/dev/null); then
 
-    echo "ERROR: Could not update incident for $check_name" >&2
-    return 1
-fi
+        echo "ERROR: Could not update incident for $check_name" >&2
+        return 1
+    fi
 
+    action=$(printf '%s' "$action" | tr -d '[:space:]')
+
+    case "$action" in
+        OPENED|UPDATED|CLOSED|NONE)
+            printf '%s\n' "$action"
+            ;;
+        *)
+            echo "ERROR: Unexpected incident action" >&2
+            return 1
+            ;;
+    esac
 }
