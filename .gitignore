@@ -1,0 +1,9 @@
+
+# Runtime logs and generated reports
+/logs/*
+!/logs/.gitkeep
+/reports/*
+!/reports/.gitkeep
+
+# Runtime lock file
+/collector.lock
