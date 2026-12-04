@@ -1,3 +1,5 @@
+#!/usr/bin/env bash
+
 check_disk_usage() {
 
     local name="$1"
@@ -19,6 +21,7 @@ check_disk_usage() {
         print_result "$name" "OK" "$usage" "$path is $usage% full"
     fi
 }
+
 check_memory() {
 
     local memory_info total available usage
@@ -78,6 +81,7 @@ check_load() {
         print_result "system_load" "OK" "$load_value" "Load per CPU is $load_value"
     fi
 }
+
 check_service() {
 
     local name="$1"
@@ -103,15 +107,15 @@ check_ssh_failures() {
     fi
 
     fail_count=$(printf '%s\n' "$log_output" |
-        grep -Eic 'Failed password|Invalid user|authentication failure' || true)
+        grep -Eic 'Failed (password|publickey|keyboard-interactive/pam) for ' || true)
 
     if (( fail_count >= SSH_FAIL_CRIT )); then
-        print_result "ssh_failures" "CRIT" "$fail_count" "Failed SSH login entries are critically high"
+        print_result "ssh_failures" "CRIT" "$fail_count" "Failed SSH authentication events are critically high"
 
     elif (( fail_count >= SSH_FAIL_WARN )); then
-        print_result "ssh_failures" "WARN" "$fail_count" "Failed SSH login entries are high"
+        print_result "ssh_failures" "WARN" "$fail_count" "Failed SSH authentication events are high"
 
     else
-        print_result "ssh_failures" "OK" "$fail_count" "$fail_count failed SSH login entries in the last hour"
+        print_result "ssh_failures" "OK" "$fail_count" "$fail_count failed SSH authentication events in the last hour"
     fi
 }

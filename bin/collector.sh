@@ -8,15 +8,20 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 source "$PROJECT_DIR/config/monitor.conf"
 source "$PROJECT_DIR/lib/common.sh"
 source "$PROJECT_DIR/lib/checks_linux.sh"
+source "$PROJECT_DIR/lib/checks_sql.sh"
 
-# Run Linux health checks
+# Linux health checks
 check_disk_usage "disk_root" "/"
 check_memory
 check_load
-
-# Run service checks
 check_service "service_mssql" "mssql-server"
 check_service "service_sshd" "sshd"
-
-# Check SSH authentication failures
 check_ssh_failures
+
+# SQL Server health checks
+check_sql_connection
+check_database_state
+check_full_backup_age
+check_log_backup_age
+check_blocking_sessions
+check_backup_verification
