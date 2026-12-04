@@ -358,3 +358,130 @@ check_backup_verification() {
 
     fi
 }
+
+store_result() {
+
+    local check_name="$1"
+    local status="$2"
+    local value="$3"
+    local message="$4"
+
+    # Validate status
+    case "$status" in
+        OK|WARN|CRIT) ;;
+        *)
+            echo "ERROR: Invalid status: $status" >&2
+            return 1
+            ;;
+    esac
+
+    # Escape single quotes for SQL string literals
+    check_name=${check_name//\'/\'\'}
+    value=${value//\'/\'\'}
+    message=${message//\'/\'\'}
+
+    # Load SQL credentials
+    if ! load_sql_credentials; then
+        echo "ERROR: SQL credentials unavailable" >&2
+        return 1
+    fi
+
+    # Insert monitoring result
+    if ! "$SQLCMD_PATH" \
+        -S "$SQL_SERVER" \
+        -U "$SQL_USER" \
+        -d OpsMonitor \
+        -C -b \
+        -Q "SET NOCOUNT ON;
+            INSERT INTO dbo.check_results
+                (check_name, status, value, message)
+            VALUES
+                (N'$check_name', '$status', N'$value', N'$message');" \
+        >/dev/null 2>&1; then
+
+        echo "ERROR: Could not store result for $check_name" >&2
+        return 1
+    fi
+}
+
+update_incident() {
+
+    local check_name="$1"
+    local status="$2"
+    local message="$3"
+
+    # Validate status
+    case "$status" in
+        OK|WARN|CRIT) ;;
+        *)
+            echo "ERROR: Invalid incident status: $status" >&2
+            return 1
+            ;;
+    esac
+
+    # Escape SQL string values
+    check_name=${check_name//\'/\'\'}
+    message=${message//\'/\'\'}
+
+    # Load SQL credentials
+    if ! load_sql_credentials; then
+        echo "ERROR: SQL credentials unavailable" >&2
+        return 1
+    fi
+
+    # Handle recovery
+    if [[ "$status" == "OK" ]]; then
+
+        query="
+        UPDATE dbo.incidents
+        SET closed_at = SYSDATETIME(),
+            notes = CONCAT(notes, N' | Recovery: ', N'$message')
+        WHERE check_name = N'$check_name'
+          AND closed_at IS NULL;"
+
+    else
+
+        # Open a new incident or update an existing one
+        query="
+        IF EXISTS (
+            SELECT 1
+            FROM dbo.incidents
+            WHERE check_name = N'$check_name'
+              AND closed_at IS NULL
+        )
+        BEGIN
+            UPDATE dbo.incidents
+            SET severity = '$status',
+                notes = N'$message'
+            WHERE check_name = N'$check_name'
+              AND closed_at IS NULL;
+        END
+        ELSE
+        BEGIN
+            INSERT INTO dbo.incidents
+                (check_name, severity, notes)
+            VALUES
+                (N'$check_name', '$status', N'$message');
+        END"
+    fi
+
+    # Execute incident operation
+if ! "$SQLCMD_PATH" \
+    -S "$SQL_SERVER" \
+    -U "$SQL_USER" \
+    -d OpsMonitor \
+    -C -b \
+    -Q "SET ANSI_NULLS ON;
+        SET ANSI_PADDING ON;
+        SET ANSI_WARNINGS ON;
+        SET ARITHABORT ON;
+        SET CONCAT_NULL_YIELDS_NULL ON;
+        SET QUOTED_IDENTIFIER ON;
+        SET NUMERIC_ROUNDABORT OFF;
+        $query" >/dev/null 2>&1; then
+
+    echo "ERROR: Could not update incident for $check_name" >&2
+    return 1
+fi
+
+}

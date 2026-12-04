@@ -10,18 +10,44 @@ source "$PROJECT_DIR/lib/common.sh"
 source "$PROJECT_DIR/lib/checks_linux.sh"
 source "$PROJECT_DIR/lib/checks_sql.sh"
 
+
+# Run a check, display its result and store it
+run_check() {
+
+    local result check_name status value message
+
+    result=$("$@")
+
+    printf '%s\n' "$result"
+
+    IFS='|' read -r check_name status value message <<< "$result"
+
+    if [[ -z "$check_name" || -z "$status" ]]; then
+        echo "ERROR: Invalid check output" >&2
+        return 1
+    fi
+
+    if ! store_result "$check_name" "$status" "$value" "$message"; then
+        echo "ERROR: Could not store result for $check_name" >&2
+    fi
+	if ! update_incident "$check_name" "$status" "$message"; then
+    echo "ERROR: Could not update incident for $check_name" >&2
+fi
+}
+
+
 # Linux health checks
-check_disk_usage "disk_root" "/"
-check_memory
-check_load
-check_service "service_mssql" "mssql-server"
-check_service "service_sshd" "sshd"
-check_ssh_failures
+run_check check_disk_usage "disk_root" "/"
+run_check check_memory
+run_check check_load
+run_check check_service "service_mssql" "mssql-server"
+run_check check_service "service_sshd" "sshd"
+run_check check_ssh_failures
 
 # SQL Server health checks
-check_sql_connection
-check_database_state
-check_full_backup_age
-check_log_backup_age
-check_blocking_sessions
-check_backup_verification
+run_check check_sql_connection
+run_check check_database_state
+run_check check_full_backup_age
+run_check check_log_backup_age
+run_check check_blocking_sessions
+run_check check_backup_verification
